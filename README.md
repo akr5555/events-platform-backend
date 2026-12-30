@@ -6,6 +6,8 @@ This is a small events API in Django REST Framework. Facilitators publish events
 
 The live server is on Render's free plan and goes to sleep when nobody uses it, so your first request may take about a minute. `/health` is an easy way to wake it up. Everything except `/`, `/health` and `/auth` needs a token, so opening `/events` in a browser gives a 401.
 
+To look around the data, log in at https://events-platform-backend-rl11.onrender.com/admin/ with username `admin` and password `admin`. That account can view events, enrollments and profiles but can't change anything. It does show the email addresses people signed up with, so use a throwaway one if that bothers you. This login only exists on the live server. Locally, create an admin with `python manage.py createsuperuser`.
+
 Built with Python 3.14, Django 5.2, simplejwt and PostgreSQL 17.
 
 ## Running it with Docker

@@ -1,4 +1,5 @@
 from django.contrib import admin
+from django.core.exceptions import PermissionDenied
 from django.http import JsonResponse
 from django.urls import include, path
 
@@ -17,8 +18,16 @@ def health(request):
     return JsonResponse({"status": "ok"})
 
 
+def admin_password_change(request):
+    # The demo login is shared, so it must not be able to lock others out.
+    if not request.user.is_superuser:
+        raise PermissionDenied
+    return admin.site.password_change(request)
+
+
 urlpatterns = [
     path("", index),
+    path("admin/password_change/", admin_password_change),
     path("admin/", admin.site.urls),
     path("health", health),
     path("auth/", include("accounts.urls")),

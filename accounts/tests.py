@@ -197,3 +197,10 @@ def test_public_status_pages(api, path):
     response = api.get(path)
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
+
+
+@pytest.mark.parametrize(("superuser", "status"), [(False, 403), (True, 200)])
+def test_only_superusers_can_change_admin_password(client, superuser, status):
+    user = User.objects.create_user("demo", is_staff=True, is_superuser=superuser)
+    client.force_login(user)
+    assert client.get("/admin/password_change/").status_code == status
