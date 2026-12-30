@@ -4,6 +4,8 @@ A Django REST API where facilitators publish events and seekers find and join th
 
 **Stack:** Python 3.14, Django 5.2 LTS, Django REST Framework, simplejwt, PostgreSQL 17, Docker.
 
+**Public base URL:** https://events-platform-backend-rl11.onrender.com ([health check](https://events-platform-backend-rl11.onrender.com/health)). It runs on a free plan that sleeps when idle, so the first request can take about a minute.
+
 ## Quick start with Docker
 
 ```bash
@@ -42,6 +44,10 @@ python manage.py send_scheduled_emails --loop 60
 ```
 
 If you use your own PostgreSQL server, the database user must be allowed to create the `pg_trgm` extension.
+
+### Using Postman with the public URL
+
+Set `baseUrl` to the public URL and clear `mailpitUrl`. Set `seekerEmail` and `facilitatorEmail` to inboxes you can read, then copy each emailed code into the `otp` variable before the verify request.
 
 ### Tests
 
