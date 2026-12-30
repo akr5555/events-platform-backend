@@ -1,31 +1,34 @@
 # Events Platform Backend
 
-A Django REST API where facilitators publish events and seekers find and join them. It has email OTP signup, JWT login, role-based access, event search, enrollments with capacity limits, and scheduled emails.
+Live at https://events-platform-backend-rl11.onrender.com
 
-**Stack:** Python 3.14, Django 5.2 LTS, Django REST Framework, simplejwt, PostgreSQL 17, Docker.
+This is a small events API in Django REST Framework. Facilitators publish events, and seekers search for them and enroll. Accounts are verified with a code sent by email, and login uses JWTs.
 
-**Public base URL:** https://events-platform-backend-rl11.onrender.com ([health check](https://events-platform-backend-rl11.onrender.com/health)). It runs on a free plan that sleeps when idle, so the first request can take about a minute.
+The live server is on Render's free plan and goes to sleep when nobody uses it, so your first request may take about a minute. `/health` is an easy way to wake it up. Everything except `/`, `/health` and `/auth` needs a token, so opening `/events` in a browser gives a 401.
 
-## Quick start with Docker
+Built with Python 3.14, Django 5.2, simplejwt and PostgreSQL 17.
+
+## Running it with Docker
 
 ```bash
 docker compose up --build
 ```
 
-| What | Where |
-| --- | --- |
-| API | http://localhost:8000 |
-| Inbox that catches every outgoing email | http://localhost:8025 |
+The API is then on http://localhost:8000. Outgoing mail isn't really sent; it lands in a Mailpit inbox at http://localhost:8025, which is where you'll find the OTP codes. You don't need a `.env` file, and migrations run on startup.
 
-Migrations run on startup and no `.env` file is needed. To try the whole API, import `postman/events-platform.postman_collection.json` into Postman and run it, or use the command line:
+There's a Postman collection in `postman/`. Import it and run the folders in order, or run it from the terminal:
 
 ```bash
 npx newman run postman/events-platform.postman_collection.json
 ```
 
-## Local setup without Docker for the app
+### Against the live server
 
-PostgreSQL is required. The compose file provides one on port 5433.
+In the collection variables, set `baseUrl` to the live URL and clear `mailpitUrl`. Use addresses you can read for `seekerEmail` and `facilitatorEmail`. After each signup, paste the code you were emailed into `otp` before sending the verify request.
+
+## Running it without Docker
+
+You still need PostgreSQL. This uses the one from the compose file, on port 5433:
 
 ```bash
 docker compose up -d db
@@ -37,25 +40,21 @@ python manage.py migrate
 python manage.py runserver
 ```
 
-Emails, including the codes, are printed in the console. Run the email scheduler in a second terminal:
+Emails are printed in the `runserver` console. The follow-up and reminder emails come from a separate process:
 
 ```bash
 python manage.py send_scheduled_emails --loop 60
 ```
 
-If you use your own PostgreSQL server, the database user must be allowed to create the `pg_trgm` extension.
+If you'd rather use your own PostgreSQL server, the user has to be able to create the `pg_trgm` extension.
 
-### Using Postman with the public URL
-
-Set `baseUrl` to the public URL and clear `mailpitUrl`. Set `seekerEmail` and `facilitatorEmail` to inboxes you can read, then copy each emailed code into the `otp` variable before the verify request.
-
-### Tests
+## Tests
 
 ```bash
 pytest
 ```
 
-The tests need the database above. They cover each endpoint, permissions, OTP limits, scheduled emails, and parallel enrollment from several threads.
+They run against PostgreSQL, so start the database first. One of them has several threads enrolling in the same event at once to check that it never goes over capacity.
 
 ## Environment variables
 
@@ -82,7 +81,7 @@ The tests need the database above. They cover each endpoint, permissions, OTP li
 
 ## API
 
-Send `Authorization: Bearer <access token>` to everything outside `/auth`. Paths have no trailing slash. Times are ISO 8601 and are returned in UTC.
+Send the access token as `Authorization: Bearer <token>`. Paths have no trailing slash. Dates are ISO 8601 and come back in UTC.
 
 | Method and path | Who | Purpose |
 | --- | --- | --- |
@@ -103,9 +102,15 @@ Send `Authorization: Bearer <access token>` to everything outside `/auth`. Paths
 | `GET /` | public | API name and a link to these docs |
 | `GET /health` | public | Health check |
 
-**Search parameters:** `q` (title and description), `location` (partial match), `language` (exact match), `starts_after`, `starts_before`, `ordering` (`starts_at`, `created_at` or `title`, with `-` for descending), `page`, `page_size` (up to 100). Text matching ignores case.
+`GET /events` takes these query parameters:
 
-Lists return `count`, `next`, `previous` and `results`. Errors always look like this:
+- `q` searches the title and description
+- `location` matches any part of the location, `language` has to match in full (both ignore case)
+- `starts_after` and `starts_before`
+- `ordering` by `starts_at`, `created_at` or `title`, with a `-` in front for descending. The default is upcoming events first
+- `page` and `page_size` (100 at most)
+
+Lists return `count`, `next`, `previous` and `results`. Errors look like this:
 
 ```json
 { "detail": "This event is full.", "code": "event_full" }
@@ -121,49 +126,44 @@ config/     settings and URLs
 postman/    API collection
 ```
 
-Views handle HTTP. Rules that depend on locking or transactions live in each app's `services.py`.
+The code that needs locks or transactions is in `services.py` in each app, which keeps the views short.
 
 ## Design decisions
 
-**Default User model.** Role and verification state live in a one-to-one `Profile`. The lower-cased email is also stored as the username, because Django's default `User` puts a unique constraint on the username and not on the email. This limits emails to 150 characters.
+The assignment says to keep Django's default `User`, so the role and verification date are in a separate `Profile` table. `User` only enforces uniqueness on the username, not the email, so I store the lower-cased email as the username too. That caps emails at 150 characters.
 
-**OTP storage.** Only a keyed hash of the code is stored. Wrong guesses are counted under a row lock, so parallel guesses cannot get past the limit. A new code replaces the old one.
+OTP codes are stored as keyed hashes. Wrong guesses are counted while holding a row lock, otherwise someone could send many guesses in parallel and get around the limit. If you sign up again with an email that was never verified, the new password and role replace the old ones. Without that, anyone could block an address that isn't theirs.
 
-**Signing up again with an unverified email** replaces the earlier password and role. Otherwise anyone could reserve an address they do not own.
+A refresh token works once and is then blacklisted. The role is looked up in the database on every request instead of being read from the token. It's one extra query, but a role change takes effect right away.
 
-**Refresh tokens rotate.** Each one works once and is then blacklisted.
+Enrolling locks the event row before counting seats, so two people can't take the last one. There's also a partial unique constraint that allows one active enrollment per seeker and event. Canceled enrollments stay in the table, and you can enroll again after canceling.
 
-**Roles are read from the database** on each request and not from the token, so a role change applies immediately. It costs one small query.
+`starts_at` and `language` have normal B-tree indexes. Title, description and location are searched with "contains", which a B-tree can't help with, so those have trigram indexes.
 
-**No overbooking.** Enrolling locks the event row before counting seats. A partial unique constraint also allows only one active enrollment per seeker and event, while canceled ones remain as history.
-
-**Indexes.** `starts_at` and `(upper(language), starts_at)` are B-tree indexes. Title, description and location use trigram indexes, because a B-tree cannot serve a "contains" search.
-
-**Scheduled emails** are sent by a command that checks the database every minute:
-
-- a follow-up one hour after enrolling
-- a reminder one hour before the event starts, or straight away for people who enroll later than that
-
-Each enrollment records what was sent, so restarts are safe. Moving an event to a new time makes its reminder due again.
+The scheduled emails are a management command that checks the database every minute. Seekers get a follow-up an hour after enrolling and a reminder an hour before the event. If they enroll with less than an hour to go, the reminder goes out straight away. Each enrollment records what has been sent, so restarting the process doesn't send anything twice. If a facilitator moves the event, the reminder is sent again for the new time.
 
 ## Tradeoffs
 
-- **No Celery or Redis.** Two periodic emails do not justify a broker and two more processes. The cost is up to a minute of delay, and emails are sent one at a time. A high volume would need a queue.
-- **At-least-once email.** If the process dies between sending an email and recording it, that email is sent again. The alternative is that some are never sent.
-- **OTP emails are sent during the request.** Signup waits for the mail server, but the client learns immediately if sending failed.
-- **Rate limits are counted in process memory,** so the container runs one process with several threads. Running more processes needs a shared cache.
-- **Signup reveals whether an email is registered.** A clear error seemed more useful here. Login and resend do not reveal it.
-- **Deleting an event deletes its enrollments,** and seekers are not notified.
-- **Events in progress count as upcoming** in enrollment lists, so an enrollment is always in exactly one list.
-- **Full events cannot be joined later.** There is no waiting list.
+I didn't use Celery. For two emails it would mean adding a broker and more processes to run. The downside is that emails can be up to a minute late and go out one at a time, so this would need a proper queue at higher volume. If the process dies right after sending an email but before saving that it did, that person gets it twice. I preferred that to someone not getting it at all.
+
+OTP emails are sent during the signup request. It makes signup a bit slower, but the client finds out immediately if the email failed.
+
+Rate limits are counted in memory, so the container runs a single gunicorn process with threads. Running more than one would need a shared cache such as Redis.
+
+Some behavior to know about:
+
+- Signup tells you if an email is already registered. Login and resend don't.
+- Deleting an event also deletes its enrollments, and nobody is notified.
+- An event that is in progress is listed under upcoming enrollments until it ends.
+- There's no waiting list. If an event is full, you can only get in after someone cancels.
 
 ## Deployment
 
-`render.yaml` describes the web service and database for [Render](https://render.com). In Render, choose **New > Blueprint**, select this repository, and enter the SMTP settings when asked.
+The live server runs on [Render](https://render.com) from `render.yaml`. To deploy your own copy, go to New > Blueprint in Render, pick the repo and fill in the SMTP settings.
 
-Limits of Render's free plan that shaped the configuration:
+A few things to know about the free plan:
 
-- SMTP ports 25, 465 and 587 are blocked, so the mail provider must accept port 2525.
-- There are no background workers, so the scheduler runs inside the web container.
-- The service sleeps after 15 minutes without traffic. Scheduled emails wait until it wakes, and a reminder is skipped if its event has started by then.
+- It blocks SMTP ports 25, 465 and 587. Use a mail provider that accepts 2525 (I used Brevo). Brevo also blocks unknown IPs, so add the ranges from the service's Connect > Outbound tab in Render to its authorized IPs.
+- It has no background workers, so `RUN_SCHEDULER=true` runs the email scheduler inside the web container.
+- The service sleeps after 15 minutes without traffic, and scheduled emails wait until it wakes up. If the event has already started by then, the reminder is skipped.
 - The database expires after 30 days.
