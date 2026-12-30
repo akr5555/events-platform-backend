@@ -190,3 +190,10 @@ def test_unknown_url_and_bad_json_use_the_error_format(api, assert_error):
     assert response.json() == {"detail": "Not found.", "code": "not_found"}
     response = api.post("/auth/login", "{", content_type="application/json")
     assert_error(response, 400, "parse_error")
+
+
+@pytest.mark.parametrize("path", ["/", "/health"])
+def test_public_status_pages(api, path):
+    response = api.get(path)
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"

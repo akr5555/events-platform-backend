@@ -100,6 +100,7 @@ Send `Authorization: Bearer <access token>` to everything outside `/auth`. Paths
 | `GET /enrollments/upcoming` | seeker | Enrollments in events that have not ended |
 | `GET /enrollments/past` | seeker | Enrollments in events that have ended |
 | `POST /enrollments/{id}/cancel` | that seeker | Cancel before the event starts |
+| `GET /` | public | API name and a link to these docs |
 | `GET /health` | public | Health check |
 
 **Search parameters:** `q` (title and description), `location` (partial match), `language` (exact match), `starts_after`, `starts_before`, `ordering` (`starts_at`, `created_at` or `title`, with `-` for descending), `page`, `page_size` (up to 100). Text matching ignores case.
