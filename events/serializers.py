@@ -1,7 +1,7 @@
 from django.utils import timezone
 from rest_framework import serializers
 
-from .models import Event
+from .models import Enrollment, Event
 
 
 class EventSerializer(serializers.ModelSerializer):
@@ -48,3 +48,12 @@ class MyEventSerializer(EventSerializer):
         if event.capacity is None:
             return None
         return max(0, event.capacity - event.total_enrollments)
+
+
+class EnrollmentSerializer(serializers.ModelSerializer):
+    event = EventSerializer(read_only=True)
+
+    class Meta:
+        model = Enrollment
+        fields = ["id", "event", "status", "created_at", "updated_at"]
+        read_only_fields = fields
