@@ -11,6 +11,7 @@ urlpatterns = [
     path("admin/", admin.site.urls),
     path("health", health),
     path("auth/", include("accounts.urls")),
+    path("", include("events.urls")),
 ]
 
 handler404 = "common.exceptions.not_found"

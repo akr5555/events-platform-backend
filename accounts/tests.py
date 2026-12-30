@@ -24,18 +24,11 @@ def wrong_code(code):
     return f"{(int(code) + 1) % 1_000_000:06d}"
 
 
-def assert_error(response, status, code):
-    assert response.status_code == status, response.data
-    assert set(response.data) == {"detail", "code"}
-    assert isinstance(response.data["detail"], str)
-    assert response.data["code"] == code
-
-
 def end_cooldown():
     EmailOTP.objects.update(sent_at=timezone.now() - timedelta(hours=1))
 
 
-def test_signup_verify_login_refresh_flow(api, mailoutbox):
+def test_signup_verify_login_refresh_flow(api, mailoutbox, assert_error):
     response = api.post("/auth/signup", SIGNUP, format="json")
     assert response.status_code == 201
     assert "password" not in response.data
@@ -81,25 +74,25 @@ def test_signup_accepts_role_as_written_in_the_brief(api):
         {"password": EMAIL},
     ],
 )
-def test_signup_rejects_bad_input(api, change):
+def test_signup_rejects_bad_input(api, change, assert_error):
     response = api.post("/auth/signup", {**SIGNUP, **change}, format="json")
     assert_error(response, 400, "validation_error")
     assert not User.objects.exists()
 
 
 @pytest.mark.parametrize("body", [[], "text", 5])
-def test_non_object_bodies_are_rejected(api, body):
+def test_non_object_bodies_are_rejected(api, body, assert_error):
     assert_error(api.post("/auth/signup", body, format="json"), 400, "validation_error")
 
 
-def test_signup_with_verified_email_is_rejected_in_any_case(api, seeker):
+def test_signup_with_verified_email_is_rejected_in_any_case(api, seeker, assert_error):
     response = api.post(
         "/auth/signup", {**SIGNUP, "email": "SEEKER@Example.com"}, format="json"
     )
     assert_error(response, 409, "email_taken")
 
 
-def test_repeated_signup_replaces_unverified_account(api, mailoutbox):
+def test_repeated_signup_replaces_unverified_account(api, mailoutbox, assert_error):
     api.post("/auth/signup", {**SIGNUP, "password": "attacker-Pass1"}, format="json")
     response = api.post("/auth/signup", SIGNUP, format="json")
     assert_error(response, 429, "otp_cooldown")
@@ -114,7 +107,7 @@ def test_repeated_signup_replaces_unverified_account(api, mailoutbox):
     assert user.profile.role == "facilitator"
 
 
-def test_expired_code_then_resend(api, mailoutbox):
+def test_expired_code_then_resend(api, mailoutbox, assert_error):
     api.post("/auth/signup", SIGNUP, format="json")
     old = sent_code(mailoutbox)
     EmailOTP.objects.update(expires_at=timezone.now())
@@ -131,7 +124,7 @@ def test_expired_code_then_resend(api, mailoutbox):
     assert api.post("/auth/verify-email", body, format="json").status_code == 200
 
 
-def test_attempt_limit_blocks_even_the_right_code(api, mailoutbox, settings):
+def test_attempt_limit_blocks_even_the_right_code(api, mailoutbox, settings, assert_error):
     api.post("/auth/signup", SIGNUP, format="json")
     code = sent_code(mailoutbox)
     for _ in range(settings.OTP_MAX_ATTEMPTS):
@@ -143,7 +136,7 @@ def test_attempt_limit_blocks_even_the_right_code(api, mailoutbox, settings):
     assert_error(response, 400, "otp_attempts_exceeded")
 
 
-def test_code_works_only_once_and_only_for_its_owner(api, mailoutbox):
+def test_code_works_only_once_and_only_for_its_owner(api, mailoutbox, assert_error):
     api.post("/auth/signup", SIGNUP, format="json")
     code = sent_code(mailoutbox)
     other = {"email": "other@example.com", "otp": code}
@@ -160,7 +153,7 @@ def test_resend_is_silent_for_verified_and_unknown(api, seeker, mailoutbox, emai
     assert not mailoutbox
 
 
-def test_mail_failure_is_reported_and_can_be_retried(api, mailoutbox):
+def test_mail_failure_is_reported_and_can_be_retried(api, mailoutbox, assert_error):
     with patch("accounts.services.send_mail", side_effect=OSError):
         response = api.post("/auth/signup", SIGNUP, format="json")
     assert_error(response, 503, "email_delivery_failed")
@@ -169,14 +162,14 @@ def test_mail_failure_is_reported_and_can_be_retried(api, mailoutbox):
 
 
 @pytest.mark.parametrize("email", ["seeker@example.com", "nobody@example.com"])
-def test_login_with_wrong_credentials(api, seeker, email):
+def test_login_with_wrong_credentials(api, seeker, email, assert_error):
     response = api.post(
         "/auth/login", {"email": email, "password": "wrong"}, format="json"
     )
     assert_error(response, 401, "invalid_credentials")
 
 
-def test_refresh_for_deleted_user(api, seeker):
+def test_refresh_for_deleted_user(api, seeker, assert_error):
     body = {"email": seeker.email, "password": PASSWORD}
     refresh = api.post("/auth/login", body, format="json").data["refresh"]
     seeker.delete()
@@ -184,14 +177,14 @@ def test_refresh_for_deleted_user(api, seeker):
     assert_error(response, 401, "no_active_account")
 
 
-def test_auth_endpoints_are_throttled(api):
+def test_auth_endpoints_are_throttled(api, assert_error):
     with patch.object(ScopedRateThrottle, "THROTTLE_RATES", {"auth": "2/min"}):
         for _ in range(2):
             api.post("/auth/login", {}, format="json")
         assert_error(api.post("/auth/login", {}, format="json"), 429, "throttled")
 
 
-def test_unknown_url_and_bad_json_use_the_error_format(api):
+def test_unknown_url_and_bad_json_use_the_error_format(api, assert_error):
     response = api.get("/nope")
     assert response.status_code == 404
     assert response.json() == {"detail": "Not found.", "code": "not_found"}
