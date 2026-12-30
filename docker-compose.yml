@@ -1,4 +1,37 @@
+x-app: &app
+  build: .
+  image: events-platform-backend
+  environment:
+    SECRET_KEY: local-compose-only-secret-key-do-not-use-in-production
+    DATABASE_URL: postgres://events:events@db:5432/events
+    EMAIL_BACKEND: django.core.mail.backends.smtp.EmailBackend
+    EMAIL_HOST: mailpit
+    EMAIL_PORT: "1025"
+
 services:
+  web:
+    <<: *app
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://localhost:8000/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Sends follow-up and reminder emails.
+  scheduler:
+    <<: *app
+    command: python manage.py send_scheduled_emails --loop 60
+    depends_on:
+      web:
+        condition: service_healthy
+
   db:
     image: postgres:17-alpine
     environment:
